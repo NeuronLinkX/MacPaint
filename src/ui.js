@@ -1,5 +1,7 @@
 import { FILTERS } from "./filters.js";
 import { Bitmap } from "./bitmap.js";
+import { HANDLES, CURSOR, cropRect } from "./resize.js";
+import { MAX_PX } from "./newdoc.js";
 import { saveBlob, pickFile, loadImage, readDataUrl } from "./io.js";
 // 편집기 UI — JS Paint의 배치(메뉴 · 도구 상자 · 작업 영역 · 색 상자 · 상태 표시줄)를 macOS 스타일로 다시 만들었다.
 // 게임 화면은 엔진만 쓰고 이 UI는 쓰지 않는다(공개 규칙대로 제한). sandbox 프리셋에서 전체 기능을 보여 준다.
@@ -194,9 +196,30 @@ export function mountPaintUI(root, engine, { gameKeys = false, onName, getName, 
 
   // ── 크기·확대 ──
   const layout = () => {
-    const c = engine.canvas, base = Math.min(1, (area.clientWidth - 48) / c.width) || 1;
+    const c = engine.canvas, base = Math.min(1, (area.clientWidth - 72) / c.width) || 1;
     c.style.width = `${c.width * base * engine.zoom}px`; c.style.height = "auto"; placeText();
   };
+  // ── 캔버스 모서리 손잡이: 끌어서 자르기·늘리기 ──
+  const cropBox = el("div", { className: "pui-cropbox", hidden: true }, el("span"));
+  wrap.append(cropBox);
+  for (const [h, [fx, fy]] of Object.entries(HANDLES)) {
+    const g = el("i", { className: "pui-grip", title: "끌어서 캔버스 자르기·늘리기 (Shift: 비율 유지, Esc: 취소)" }); g.dataset.h = h;
+    Object.assign(g.style, { left: `${fx * 100}%`, top: `${fy * 100}%`, cursor: CURSOR[h], transform: `translate(${(fx - 1) * 100}%, ${(fy - 1) * 100}%)` });
+    let d = null;
+    const finish = (ok) => { if (!d) return; const r = d.r; d = null; cropBox.hidden = true; removeEventListener("keydown", esc, true); syncAll(); if (ok && r) engine.resizeCanvas(r.x, r.y, r.w, r.h); };
+    const esc = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); finish(false); } };
+    g.onpointerdown = (e) => {
+      if (e.button !== 0 || engine.locked) return; e.preventDefault(); e.stopPropagation(); if (engine.text) engine.textCommit();
+      g.setPointerCapture(e.pointerId); d = { sx: e.clientX, sy: e.clientY, sl: area.scrollLeft, st: area.scrollTop, k: engine.canvas.getBoundingClientRect().width / engine.width, r: null }; addEventListener("keydown", esc, true);
+    };
+    g.onpointermove = (e) => {
+      if (!d) return; const r = (d.r = cropRect(engine.width, engine.height, h, (e.clientX - d.sx + area.scrollLeft - d.sl) / d.k, (e.clientY - d.sy + area.scrollTop - d.st) / d.k, { keep: e.shiftKey, maxPx: MAX_PX }));
+      cropBox.hidden = false; Object.assign(cropBox.style, { left: `${r.x * d.k}px`, top: `${r.y * d.k}px`, width: `${r.w * d.k}px`, height: `${r.h * d.k}px` });
+      cropBox.firstChild.textContent = info.textContent = `${r.w} × ${r.h} px`;
+    };
+    g.onpointerup = () => finish(true); g.onpointercancel = () => finish(false);
+    wrap.append(g);
+  }
   const syncAll = () => {
     for (const [t, b] of Object.entries(toolBtns)) b.classList.toggle("on", t === engine.tool);
     syncColors(); const s = engine.sel;

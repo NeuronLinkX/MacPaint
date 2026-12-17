@@ -310,6 +310,8 @@ export class PaintEngine {
   skew(degX, degY) { return this._xform({ kind: "skew", a: degX, b: degY }); }
   invert() { return this._xform({ kind: "invert" }); }
   setAttributes(w, h) { return this._commitOp({ t: "attributes", w, h, bg: this.colors.bg }); }
+  /** 캔버스를 (x,y,w,h) 영역으로 바꾼다. 안쪽은 자르고, 바깥으로 넓힌 곳은 배경색(위 레이어는 투명)으로 채운다. */
+  resizeCanvas(x, y, w, h) { return x === 0 && y === 0 && w === this.width && h === this.height ? false : this._commitOp({ t: "attributes", x, y, w, h, bg: this.colors.bg }); }
   _xform(o) { if (this.locked) return false; return this._commitOp({ t: "xform", ...o, ...(this.sel ? { sel: this.sel } : {}), bg: this.colors.bg, tr: this.options.transparent }); }
 
   // ── 텍스트 ──────────────────────────────────────

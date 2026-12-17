@@ -61,6 +61,9 @@ main { min-height: 0; position: relative; } .pane { position: absolute; inset: 0
   .nd-box select, .nd-box input, .nd-or { background: #3a3a3c; border-color: rgba(255, 255, 255, .15); } .nd-acts button { background: rgba(255, 255, 255, .1); } .nd-acts button.on { background: #0a84ff; }
 }
 
+.nd-kind { display: flex; flex: 1; gap: 2px; padding: 2px; border-radius: 8px; background: rgba(120, 120, 128, .16); }
+.nd-kind button { flex: 1; font: inherit; color: inherit; border: 0; background: transparent; border-radius: 6px; padding: 4px 10px; cursor: pointer; } .nd-kind button.on { background: #0a84ff; color: #fff; }
+
 /* 시작 화면 */
 main > .home { position: absolute; inset: 0; z-index: 50; display: grid; place-items: center; background: rgba(245, 245, 247, .96); backdrop-filter: blur(14px); overflow: auto; } main > .home[hidden] { display: none; }
 .home-box { width: min(760px, calc(100vw - 48px)); padding: 28px 0; }

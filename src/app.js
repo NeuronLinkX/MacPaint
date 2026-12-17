@@ -16,14 +16,22 @@ const png = document.getElementById("png"), svgRoot = document.getElementById("s
 const bitmapOf = async (blob) => { const img = await loadImage(await readDataUrl(blob)), c = Object.assign(document.createElement("canvas"), { width: img.naturalWidth, height: img.naturalHeight }), x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0); const d = x.getImageData(0, 0, c.width, c.height); return Bitmap.fromBytes(c.width, c.height, new Uint8Array(d.data.buffer)); };
 
 const tabs = [...document.querySelectorAll("[data-mode]")];
-const show = (mode) => { for (const t of tabs) t.classList.toggle("on", t.dataset.mode === mode); svgRoot.hidden = mode !== "svg"; png.hidden = mode !== "png"; try { localStorage.setItem("macpaint.mode", mode); } catch {} };
-tabs.forEach((t) => (t.onclick = () => show(t.dataset.mode)));
+let mode = "png";
+const show = (m) => { mode = m; for (const t of tabs) t.classList.toggle("on", t.dataset.mode === mode); svgRoot.hidden = mode !== "svg"; png.hidden = mode !== "png"; try { localStorage.setItem("macpaint.mode", mode); } catch {} };
+const docsOf = (m) => (m === "svg" ? svgTabs : pngTabs);
+tabs.forEach((t) => (t.onclick = () => { show(t.dataset.mode); if (!home.visible) docsOf(mode).ensure(); }));
+
+// 새로 만들기: 어느 편집기에서 시작하든 대화상자에서 PNG·SVG를 고를 수 있고, 고른 편집기에 새 탭으로 열린다.
+const createNew = async (kind) => {
+  const r = await openNewDialog({ kind }); if (!r) return false;
+  show(r.kind); (r.kind === "svg" ? svgTabs : pngTabs).add({ size: r }); return true;
+};
 
 // 문서마다 탭을 하나씩 갖는다(탭 = 편집기 인스턴스).
 const record = (kind) => (info) => addRecent({ kind, ...info });
 const pngTabs = mountDocTabs(png, {
-  prefix: "그림",
-  onNew: async () => { const r = await openNewDialog({ kind: "png" }); if (r) pngTabs.add({ size: r }); return !!r; },
+  prefix: "그림", onEmpty: () => home.open(),
+  onNew: () => createNew("png"),
   create(host, api, init) {
     const size = init?.size, preset = size ? { ...PRESETS.sandbox, width: size.w, height: size.h } : PRESETS.sandbox;
     const canvas = document.createElement("canvas"), engine = new PaintEngine(canvas, preset);
@@ -34,23 +42,24 @@ const pngTabs = mountDocTabs(png, {
   },
 });
 const svgTabs = mountDocTabs(svgRoot, {
-  prefix: "벡터",
-  onNew: async () => { const r = await openNewDialog({ kind: "svg" }); if (r) svgTabs.add({ size: r }); return !!r; },
+  prefix: "벡터", onEmpty: () => home.open(),
+  onNew: () => createNew("svg"),
   create(host, api, init) {
     const ed = mountSvgEditor(host, { onName: api.setName, getName: () => api.name, onRecord: record("svg"), onNew: () => svgTabs.onNew(), onToPng: async (blob) => { pngTabs.add({ bitmap: await bitmapOf(blob), name: `${api.name}.png` }); show("png"); } });
     if (init?.size) ed.newDocument(init.size.w, init.size.h); if (init?.file) ed.openFile(init.file);
     return ed;
   },
 });
-let mode = "png"; try { mode = localStorage.getItem("macpaint.mode") || "png"; } catch {}
+try { mode = localStorage.getItem("macpaint.mode") || "png"; } catch {}
 show(mode); Object.assign(window, { pngTabs, svgTabs });
 
 // 시작 화면: 새로 만들기 · 열기 · 최근 파일
 const isSvg = (f) => /svg/i.test(f.type) || /\.svg$/i.test(f.name);
 const openAny = (f) => { if (isSvg(f)) { show("svg"); svgTabs.add({ file: f, name: f.name }); } else { show("png"); pngTabs.add({ file: f, name: f.name }); } return true; };
 const home = mountHome(document.querySelector("main"), {
-  newPng: async () => { show("png"); return pngTabs.onNew(); },
-  newSvg: async () => { show("svg"); return svgTabs.onNew(); },
+  onClose: () => docsOf(mode).ensure(),                       // 문서를 모두 닫은 뒤 "빈 문서로 시작"하면 하나 만든다
+  newPng: () => createNew("png"),
+  newSvg: () => createNew("svg"),
   openFile: async () => { const fs = await pickFile(".svg,image/svg+xml,image/png,image/jpeg,image/webp,image/gif,image/bmp", true); fs.forEach(openAny); return fs.length > 0; },
   openRecent: async (r) => openAny(new File([r.blob], r.name, { type: r.blob.type || (r.kind === "svg" ? "image/svg+xml" : "image/png") })),
 });

@@ -2,7 +2,7 @@
 const el = (tag, attrs = {}, ...kids) => { const n = Object.assign(document.createElement(tag), attrs); n.append(...kids); return n; };
 
 /** create(host, api, init) → { isDirty?, show?, destroy? }. api.setName(이름)으로 탭 제목을 바꾼다. */
-export function mountDocTabs(section, { prefix, create, onNew }) {
+export function mountDocTabs(section, { prefix, create, onNew, onEmpty }) {
   section.classList.add("withtabs");
   const strip = el("div", { className: "doctabs", role: "tablist" }), hosts = el("div", { className: "dochosts" });
   const plus = el("button", { type: "button", className: "dt-new", title: "새 탭", textContent: "+" });
@@ -18,7 +18,7 @@ export function mountDocTabs(section, { prefix, create, onNew }) {
   function close(d) {
     if (d.inst?.isDirty?.() && !confirm(`“${d.name}” 탭을 닫을까요?\n저장하지 않은 변경은 사라집니다.`)) return;
     const i = docs.indexOf(d); d.inst?.destroy?.(); d.host.remove(); d.tab.remove(); docs.splice(i, 1);
-    if (!docs.length) add(); else if (cur === d) show(docs[Math.min(i, docs.length - 1)]);
+    if (!docs.length) { cur = null; onEmpty ? onEmpty() : add(); } else if (cur === d) show(docs[Math.min(i, docs.length - 1)]);
   }
   function rename(d) {
     const input = el("input", { value: d.name, className: "dt-input" }); d.title.replaceWith(input); input.focus(); input.select();
@@ -29,6 +29,7 @@ export function mountDocTabs(section, { prefix, create, onNew }) {
   function add(init) {
     // 아직 손대지 않은 첫 빈 탭은 새 문서가 열릴 때 대신 쓴다.
     const old = init && docs.length === 1 && docs[0].name === docs[0].auto && !docs[0].inst?.isDirty?.() ? docs[0] : null;
+    if (!docs.length || old) seq = 0;                        // 빈 상태에서 다시 시작하면 번호도 1부터
     const d = { name: `${prefix} ${++seq}`, auto: null, host: el("div", { className: "doc-host" }) };
     d.title = el("span", { className: "dt-title", textContent: d.name });
     const x = el("button", { type: "button", className: "dt-x", title: "탭 닫기", textContent: "×", onclick: (e) => { e.stopPropagation(); close(d); } });
@@ -44,5 +45,5 @@ export function mountDocTabs(section, { prefix, create, onNew }) {
   }
   plus.onclick = () => (onNew ? onNew() : add());
   add();
-  return { add, onNew: () => (onNew ? onNew() : add()), current: () => cur?.inst, count: () => docs.length };
+  return { add, ensure: () => { if (!docs.length) add(); }, onNew: () => (onNew ? onNew() : add()), current: () => cur?.inst, count: () => docs.length };
 }

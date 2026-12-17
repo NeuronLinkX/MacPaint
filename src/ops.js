@@ -113,7 +113,9 @@ export function applyBitmapOp(bm, op, env = {}) {
       return { bm, sel: null };
     }
     case "clear": bm.px.fill(color("c")); break;
-    case "attributes": { const nb = new Bitmap(op.w, op.h, color("bg")); nb.blit(bm, 0, 0); return { bm: nb, sel: null }; }
+    case "attributes": {
+      if (op.x !== undefined) return { bm: bm.crop(op.x, op.y, op.w, op.h, color("bg")), sel: null };   // 손잡이로 자르기·늘리기(안쪽 투명도는 그대로)
+      const nb = new Bitmap(op.w, op.h, color("bg")); nb.blit(bm, 0, 0); return { bm: nb, sel: null }; }
     case "sel_delete": eraseRegion(bm, op.sel, color("bg")); return { bm, sel: null };
     case "sel_move": {
       const content = extract(bm, op.sel);

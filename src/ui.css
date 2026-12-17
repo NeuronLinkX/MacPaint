@@ -94,3 +94,9 @@
 .ly-opa { display: grid; grid-template-columns: auto 1fr 34px; gap: 6px; align-items: center; font-size: 11.5px; color: var(--muted); } .ly-opa output { text-align: right; font-variant-numeric: tabular-nums; } .ly-opa input { min-width: 0; accent-color: var(--accent); }
 .ly-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; } .pui-layers .ly-btns button, .pui-layers > button { background: var(--control); padding: 4px 6px; font-size: 11.5px; } .pui-layers > button { width: 100%; }
 .pui-layers .ly-btns button:hover, .pui-layers > button:hover { background: var(--control-hover); }
+
+/* 캔버스 모서리 손잡이(자르기·늘리기) */
+.pui-grip { position: absolute; width: 10px; height: 10px; box-sizing: border-box; background: #fff; border: 1.5px solid var(--accent); border-radius: 2px; z-index: 4; touch-action: none; }
+.pui-grip::after { content: ""; position: absolute; inset: -5px; } .pui-grip:hover { background: var(--accent); }
+.pui-cropbox { position: absolute; z-index: 3; box-sizing: border-box; border: 1.5px dashed var(--accent); background: rgba(10, 132, 255, .08); pointer-events: none; } .pui-cropbox[hidden] { display: none; }
+.pui-cropbox span { position: absolute; right: 6px; bottom: 6px; padding: 3px 7px; border-radius: 5px; background: rgba(0, 0, 0, .72); color: #fff; font-size: 11px; line-height: 1.2; white-space: nowrap; }

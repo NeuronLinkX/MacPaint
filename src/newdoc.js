@@ -42,9 +42,10 @@ export function fitLimit(w, h, { maxPx = MAX_PX, maxSide = MAX_SIDE } = {}) {
 
 const el = (tag, attrs = {}, ...kids) => { const n = Object.assign(document.createElement(tag), attrs); n.append(...kids); return n; };
 
-/** 새로 만들기 대화상자. 확인하면 {w,h,ppi}(픽셀), 취소하면 null. */
-export function openNewDialog({ kind = "png", limit = kind === "png", init = { w: kind === "png" ? 1600 : 1200, h: kind === "png" ? 900 : 800, ppi: 72 } } = {}) {
+/** 새로 만들기 대화상자. 형식(PNG/SVG)도 여기서 고른다. 확인하면 {kind,w,h,ppi}(픽셀), 취소하면 null. */
+export function openNewDialog({ kind = "png", init = { w: kind === "png" ? 1600 : 1200, h: kind === "png" ? 900 : 800, ppi: 72 } } = {}) {
   return new Promise((done) => {
+    let limit = kind === "png", touched = false;                // 비트맵만 메모리 한도를 적용한다
     const S = { w: init.w, h: init.h, ppi: init.ppi, unit: "px" };
     const tpl = el("select", { className: "nd-tpl" }, el("option", { value: "", textContent: "사용자 지정" }));
     TEMPLATES.forEach((g, gi) => { const og = el("optgroup", { label: g.group }); g.items.forEach((t, i) => og.append(el("option", { value: `${gi}.${i}`, textContent: t.label }))); tpl.append(og); });
@@ -68,16 +69,22 @@ export function openNewDialog({ kind = "png", limit = kind === "png", init = { w
     ppiIn.onchange = () => { S.ppi = Math.min(2400, Math.max(1, Math.round(Number(ppiIn.value) || S.ppi))); tpl.value = ""; if (S.unit !== "px") readSize(); show(); };
     port.onclick = () => { if (S.w > S.h) { [S.w, S.h] = [S.h, S.w]; S.src = null; } show(); }; land.onclick = () => { if (S.h > S.w) { [S.w, S.h] = [S.h, S.w]; S.src = null; } show(); };
     tpl.onchange = () => { if (!tpl.value) return; const [g, i] = tpl.value.split(".").map(Number), t = templatePx(TEMPLATES[g].items[i]); S.ppi = t.ppi; S.w = t.w; S.h = t.h; S.src = TEMPLATES[g].items[i]; show(); };
+    const title = el("h3"), kinds = [["png", "PNG 이미지", "래스터: 브러시·필터·레이어"], ["svg", "SVG 문서", "벡터: 도형·패스·코드 편집"]].map(([k, label, tip]) => el("button", { type: "button", title: tip, textContent: label, onclick: () => setKind(k) }));
+    const setKind = (k) => {
+      if (k !== kind && !touched) { [S.w, S.h] = k === "png" ? [1600, 900] : [1200, 800]; S.ppi = 72; S.src = null; }   // 크기를 손대지 않았다면 형식별 기본 크기로
+      kind = k; limit = k === "png"; kinds.forEach((b, i) => { const on = (i ? "svg" : "png") === k; b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); });
+      title.textContent = k === "png" ? "새 이미지 만들기" : "새 SVG 문서 만들기"; show();
+    };
     const row = (label, ...kids) => el("div", { className: "nd-row" }, el("label", { textContent: label }), el("div", { className: "nd-ctl" }, ...kids));
     const close = (v) => { back.remove(); removeEventListener("keydown", onKey, true); done(v); };
-    const create = () => { readSize(); const f = limit ? fitLimit(S.w, S.h) : fitLimit(S.w, S.h, { maxPx: Infinity }); close({ w: f.w, h: f.h, ppi: S.ppi }); };
+    const create = () => { readSize(); const f = limit ? fitLimit(S.w, S.h) : fitLimit(S.w, S.h, { maxPx: Infinity }); close({ kind, w: f.w, h: f.h, ppi: S.ppi }); };
     const onKey = (e) => { if (e.key === "Escape") { e.stopPropagation(); close(null); } else if (e.key === "Enter" && !e.target.matches?.("select")) { e.stopPropagation(); create(); } };
     const back = el("div", { className: "nd-back" }, el("div", { className: "nd-box", role: "dialog", "aria-label": "새로 만들기" },
-      el("h3", { textContent: kind === "png" ? "새 이미지 만들기" : "새 SVG 문서 만들기" }),
-      row("템플릿", tpl), el("div", { className: "nd-sec", textContent: "이미지 크기" }),
+      title,
+      row("형식", el("div", { className: "nd-kind" }, ...kinds)), row("템플릿", tpl), el("div", { className: "nd-sec", textContent: "이미지 크기" }),
       row("너비", wIn), row("높이", hIn, unitSel), row("방향", port, land), row("해상도", ppiIn, el("span", { className: "nd-suffix", textContent: "ppi" })), info, warn,
       el("div", { className: "nd-acts" }, el("button", { type: "button", textContent: "취소", onclick: () => close(null) }), el("button", { type: "button", className: "on", textContent: "만들기", onclick: create }))));
     back.addEventListener("pointerdown", (e) => { if (e.target === back) close(null); });
-    addEventListener("keydown", onKey, true); document.body.append(back); show(); setTimeout(() => wIn.select());
+    addEventListener("keydown", onKey, true); back.addEventListener("input", () => (touched = true)); for (const b of [port, land]) b.addEventListener("click", () => (touched = true)); document.body.append(back); setKind(kind); setTimeout(() => wIn.select());
   });
 }

@@ -1,7 +1,9 @@
 // SVG(벡터) 편집기 UI: 일러스트레이터식 선택·직접 선택·펜·도형·문자·정렬·레이어·내보내기.
 import * as M from "./model.js";
-import { importRaw, ungroupRaw, restyleRaw, rawFromMarkup, scopeCss, makeMeasure, rawTextLines, setRawText, rawOrthoPaths, setRawPathD, remeasure } from "./raw.js";
+import { importRaw, ungroupRaw, restyleRaw, scopeCss, rawTextLines, setRawText, rawOrthoPaths, setRawPathD, remeasure } from "./raw.js";
 import { movableSegments, moveSegment, segMid, distToPolyline } from "./ortho.js";
+import { HANDLES, CURSOR, cropRect } from "../resize.js";
+import { mountCodePane } from "./codepane.js";
 import { saveBlob, readText, readDataUrl, loadImage, pickFile, toHex, svgToPngBlob } from "../io.js";
 
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter((k) => k != null)); return e; };
@@ -21,8 +23,6 @@ const TOOLS = [
   ["zoom", "확대/축소 (Z)", "Z", I('<circle cx="9" cy="9" r="5"/><path d="M13 13l4 4M7 9h4M9 7v4"/>')],
 ];
 const KEYS = Object.fromEntries(TOOLS.map((t) => [t[2].toLowerCase(), t[0]]));
-const HANDLES = { nw: [0, 0], n: [0.5, 0], ne: [1, 0], e: [1, 0.5], se: [1, 1], s: [0.5, 1], sw: [0, 1], w: [0, 0.5] };
-const CURSOR = { nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", e: "ew-resize", w: "ew-resize" };
 
 export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew } = {}) {
   root.classList.add("svgx");
@@ -36,7 +36,8 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
   const NS = "http://www.w3.org/2000/svg", vp = document.createElementNS(NS, "svg"); vp.setAttribute("class", "svgx-vp");
   const world = document.createElementNS(NS, "g"), board = document.createElementNS(NS, "rect"), art = document.createElementNS(NS, "g"), ov = document.createElementNS(NS, "g");
   board.setAttribute("class", "board"); art.setAttribute("class", "rawdoc"); const cssEl = document.createElementNS(NS, "style"); world.append(board, art, ov); vp.append(cssEl, world); stage.append(vp);
-  root.append(bar, side, stage, tools, status);
+  const dock = el("div", { className: "svgx-dock" }), grip = el("div", { className: "svgx-split", title: "끌어서 코드 창 너비 조절" }), mid = el("div", { className: "svgx-mid" }, stage, grip, dock);
+  root.append(bar, side, mid, tools, status);
 
   const btn = (label, fn, title = "", cls = "") => el("button", { type: "button", className: cls, innerHTML: label, onclick: fn, title });
   const sep = () => el("i", { className: "sep" });
@@ -45,7 +46,7 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
   const toDoc = (e) => { const r = vp.getBoundingClientRect(); return [(e.clientX - r.left - view.x) / view.z, (e.clientY - r.top - view.y) / view.z]; };
   const applyView = () => { world.setAttribute("transform", `translate(${view.x} ${view.y}) scale(${view.z})`); zoomOut.textContent = `${Math.round(view.z * 100)}%`; };
   const zoomAt = (z, sx, sy) => { z = Math.max(0.05, Math.min(32, z)); view.x = sx - ((sx - view.x) / view.z) * z; view.y = sy - ((sy - view.y) / view.z) * z; view.z = z; applyView(); drawOverlay(); };
-  const fit = () => { const r = stage.getBoundingClientRect(); const z = Math.min((r.width - 80) / doc.w, (r.height - 80) / doc.h, 4) || 1; view = { z, x: (r.width - doc.w * z) / 2, y: (r.height - doc.h * z) / 2 }; applyView(); drawOverlay(); };
+  const fit = () => { const r = stage.getBoundingClientRect(); const z = Math.max(0.02, Math.min((r.width - 80) / doc.w, (r.height - 80) / doc.h, 4)); view = { z, x: (r.width - doc.w * z) / 2, y: (r.height - doc.h * z) / 2 }; applyView(); drawOverlay(); };
   const center = () => { const r = stage.getBoundingClientRect(); return [r.width / 2, r.height / 2]; };
 
   // ── 문서 ──
@@ -64,11 +65,12 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
   function render() {
     board.setAttribute("width", doc.w); board.setAttribute("height", doc.h); board.setAttribute("fill", doc.bg === "none" ? "#ffffff" : doc.bg);
     paintArt(); drawOverlay(); syncSide(); applyView();
-    info.textContent = `${doc.w} × ${doc.h} px · 개체 ${M.allObjs(doc).length}개${sel.length ? ` · 선택 ${sel.length}` : ""}`; syncBar();
+    info.textContent = `${doc.w} × ${doc.h} px · 개체 ${M.allObjs(doc).length}개${sel.length ? ` · 선택 ${sel.length}` : ""}`; syncBar(); pane.sync();
   }
   const S = (tag, attrs) => `<${tag} ${Object.entries(attrs).map(([k, v]) => `${k}="${v}"`).join(" ")}/>`;
   function drawOverlay() {
     const z = view.z, px = 1 / z; let h = "";
+    if (tool === "select" && !pen) { const s = 9 * px, g = 3 * px; for (const [n, [fx, fy]] of Object.entries(HANDLES)) h += `<rect x="${doc.w * fx + (fx - 1) * s + (fx * 2 - 1) * g}" y="${doc.h * fy + (fy - 1) * s + (fy * 2 - 1) * g}" width="${s}" height="${s}" class="hd bd" data-board="${n}" stroke-width="${1.5 * px}" style="cursor:${CURSOR[n]}"><title>끌어서 아트보드 자르기·늘리기 (Shift: 비율 유지, Esc: 취소)</title></rect>`; }
     const selObjs = objsOfSel();
     if (tool !== "direct") {
       for (const o of selObjs) { const b = M.bbox(o); h += S("rect", { x: b.x, y: b.y, width: b.w, height: b.h, class: "ob", "stroke-width": px }); }
@@ -89,6 +91,7 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
       });
     }
     h += segHandles();
+    if (drag?.kind === "board" && drag.r) { const r = drag.r; h += S("rect", { x: r.x, y: r.y, width: r.w, height: r.h, class: "mq", "stroke-width": px }); }
     if (draft) h += `<g class="draft">${M.objSvg(draft)}</g>`;
     if (pen) {
       const nodes = pen.hover ? [...pen.nodes, { x: pen.hover[0], y: pen.hover[1] }] : pen.nodes;
@@ -116,7 +119,7 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
   // ── 포인터 ──
   const startOf = (e) => ({ p: toDoc(e), sx: e.clientX, sy: e.clientY });
   vp.addEventListener("pointerdown", (e) => {
-    if (textEd) commitText(); if (rawEd) commitRaw();
+    if (textEd) commitText(); if (rawEd) commitRaw(); pane.flush();
     // 첫 클릭이 화면을 다시 그리면서 눌린 요소가 사라지면 브라우저가 dblclick을 보내지 않는다 → 직접 감지한다.
     if (tool === "select" || tool === "text" || tool === "direct") {
       const lp = lastDown; lastDown = { t: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -125,6 +128,7 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
     vp.setPointerCapture(e.pointerId); const p = toDoc(e), t = e.target;
     if (e.button === 1 || tool === "hand" || space) { drag = { kind: "pan", sx: e.clientX, sy: e.clientY, vx: view.x, vy: view.y }; return; }
     if (tool === "zoom") { const r = vp.getBoundingClientRect(); zoomAt(view.z * (e.altKey ? 0.5 : 2), e.clientX - r.left, e.clientY - r.top); return; }
+    if (t.dataset?.board && tool === "select") { drag = { kind: "board", h: t.dataset.board, p, r: null }; return; }
     if (t.dataset?.seg && (tool === "select" || tool === "direct")) {
       const [id, pi, si, ori] = t.dataset.seg.split("|"), f = M.findObj(doc, id), r = orthoOf(f.obj).find((x) => x.pi === +pi);
       drag = { kind: "seg", id, pi: +pi, si: +si, ori, pts: r.pts, o0: structuredClone(f.obj), inv: f.obj.type === "raw" ? M.invert(f.obj.m) : M.IDENT }; return;
@@ -171,6 +175,7 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
     if (!drag) return;
     const d = drag;
     if (d.kind === "pan") { view.x = d.vx + e.clientX - d.sx; view.y = d.vy + e.clientY - d.sy; applyView(); return; }
+    if (d.kind === "board") { const r = (d.r = cropRect(doc.w, doc.h, d.h, p[0] - d.p[0], p[1] - d.p[1], { keep: e.shiftKey, maxSide: 20000 })); info.textContent = `${r.w} × ${r.h} px`; drawOverlay(); return; }
     if (d.kind === "move") {
       let dx = p[0] - d.p[0], dy = p[1] - d.p[1]; if (e.shiftKey) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0);
       if (!d.moved && Math.hypot(dx, dy) * view.z < 3) return; d.moved = true;
@@ -209,6 +214,7 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
   const end = (e) => {
     const d = drag; drag = null; if (!d) return;
     if (d.kind === "pen") { drag = null; return; }
+    if (d.kind === "board") { if (d.r && e.type !== "pointercancel") cropBoard(d.r); else render(); return; }
     if (d.kind === "shape") { const o = draft; draft = null; if (o) add(o); else render(); return; }
     if (d.kind === "move" && !d.moved) { render(); return; }
     if (d.kind === "seg") { if (d.moved) { M.mapSel(doc, [d.id], (o) => (o.type === "raw" ? remeasure(o, doc) : o)); commit(); } else render(); return; }
@@ -229,6 +235,12 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
   vp.addEventListener("dragover", (e) => e.preventDefault());
   vp.addEventListener("drop", async (e) => { e.preventDefault(); for (const f of e.dataTransfer.files) await openFile(f); });
 
+  // 아트보드를 (x,y,w,h) 영역으로: 왼쪽·위를 자르면 개체 좌표를 옮겨서 그림은 화면에서 제자리에 있다.
+  function cropBoard({ x, y, w, h }) {
+    if (!x && !y && w === doc.w && h === doc.h) { render(); return; }
+    if (x || y) { for (const l of doc.layers) l.objs = l.objs.map((o) => M.translate(o, -x, -y)); view.x += x * view.z; view.y += y * view.z; }
+    doc.w = w; doc.h = h; commit();
+  }
   function shapeOf(a, b, shift, alt) {
     let [x1, y1] = a, [x2, y2] = b; if (alt) { x1 = 2 * a[0] - b[0]; y1 = 2 * a[1] - b[1]; }
     if (shift && tool !== "line") { const s = Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)); x2 = x1 + Math.sign(x2 - x1 || 1) * s; y2 = y1 + Math.sign(y2 - y1 || 1) * s; }
@@ -290,12 +302,13 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
   }
 
   // ── 상단 막대 ──
+  const codeB = btn("&lt;/&gt; 코드", () => showCode(dock.hidden), "SVG 코드 창 열기/닫기 (⌘E)");
   const undoB = btn("↶", () => restore(hist.undo()), "되돌리기 (⌘Z)"), redoB = btn("↷", () => restore(hist.redo()), "다시 실행 (⇧⌘Z)");
   const zoomOut = el("span", { className: "zoomval", textContent: "100%" }), hoverOut = el("span", { className: "coord", textContent: "—" }), info = el("span");
   bar.append(btn("새 문서", () => (onNew ? onNew() : newDocument()), "새 문서 만들기…"), btn("열기…", async () => { for (const f of await pickFile(".svg,image/svg+xml,image/png,image/jpeg,image/webp")) await openFile(f); }, "SVG·이미지 열기"), btn("SVG 저장", saveSvg, "SVG로 저장 (⌘S)", "primary"),
     btn("PNG 내보내기", () => exportPng(1), "PNG로 내보내기"), onToPng ? btn("PNG 편집기로 보내기", () => exportPng(1, true), "래스터 편집기에서 이어서 편집") : null, sep(), undoB, redoB, sep(),
     btn("복제", duplicate, "복제 (⌘D)"), btn("삭제", del, "삭제 (⌫)"), btn("그룹", () => { const g = M.group(doc, sel); if (g) { sel = [g.id]; commit(); } }, "그룹 (⌘G)"), btn("그룹 해제", doUngroup, "그룹 해제 (⇧⌘G)"), el("span", { className: "grow" }),
-    btn("−", () => zoomAt(view.z / 1.25, ...center()), "축소"), zoomOut, btn("+", () => zoomAt(view.z * 1.25, ...center()), "확대"), btn("맞춤", fit, "화면에 맞춤 (⌘0)"));
+    btn("−", () => zoomAt(view.z / 1.25, ...center()), "축소"), zoomOut, btn("+", () => zoomAt(view.z * 1.25, ...center()), "확대"), btn("맞춤", fit, "화면에 맞춤 (⌘0)"), sep(), codeB);
   const syncBar = () => { undoB.disabled = !hist.canUndo; redoB.disabled = !hist.canRedo; };
   status.append(info, hoverOut);
 
@@ -306,27 +319,14 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
 
   // ── 속성 패널 ──
   const sideBody = el("div"); side.append(sideBody);
-  const tabs = () => el("div", { className: "stabs" }, ...[["props", "속성"], ["code", "코드"]].map(([k, t]) => btn(t, () => { sideTab = k; syncSide(); }, "", k === sideTab ? "on" : "")));
   const row = (label, ...c) => el("label", { className: "row" }, el("span", { textContent: label }), ...c);
   const color = (get, set, nullable = true) => { const i = el("input", { type: "color", value: toHex(get() === "none" ? "#000000" : get()) }), none = el("button", { type: "button", className: get() === "none" ? "on" : "", textContent: "없음", title: "색 없음", onclick: () => set("none") }); i.oninput = () => set(i.value, true); i.onchange = () => set(i.value); return el("span", { className: "col" }, i, nullable ? none : null); };
   function setProp(patch, live = false) {
     Object.assign(style, Object.fromEntries(Object.entries(patch).filter(([k]) => ["fill", "stroke", "sw", "opacity", "cap", "join"].includes(k))));
     if (sel.length) { M.mapSel(doc, sel, (o) => (patch.r !== undefined && o.type === "rect" ? { ...o, r: patch.r } : styled(o, { ...patch, r: undefined }))); live ? (paintArt(), drawOverlay()) : commit(); } else if (!live) syncSide();
   }
-  let sideTab = "props";
-  function codePanel() {
-    const one = sel.length === 1 ? M.findObj(doc, sel[0])?.obj : null, wrap = el("div", { className: "code" });
-    const ta = (v) => el("textarea", { value: v, spellcheck: false, wrap: "off" }), kb = (e) => e.stopPropagation();
-    const full = ta(M.docToSvg(doc, { clean: true })); full.onkeydown = kb;
-    const err = el("p", { className: "err" });
-    wrap.append(el("section", {}, el("h4", { textContent: "전체 문서 코드" }), full, btn("전체 코드 적용", () => { try { const d = importRaw(full.value); d.bg = doc.bg === "none" ? d.bg : doc.bg; doc = d; sel = []; active = doc.layers[0].id; commit(); err.textContent = ""; } catch (x) { err.textContent = x.message; } }, "", "primary")));
-    if (one) { const t = ta(one.type === "raw" ? one.markup : M.objSvg(one).replace(/ data-id="[^"]*"/g, "")); t.onkeydown = kb;
-      wrap.append(el("section", {}, el("h4", { textContent: `선택한 개체 코드 (${NAMES[one.type]})` }), t, btn("개체 코드 적용", () => { try { const n = rawFromMarkup(t.value, doc, one.type === "raw" ? one.m : M.IDENT); n.id = one.id; M.mapSel(doc, [one.id], () => n); commit(); err.textContent = ""; } catch (x) { err.textContent = x.message; } }, "", "primary"))); }
-    wrap.append(err); return wrap;
-  }
   function syncSide() {
     if (textEd || (sideBody.contains(document.activeElement) && /range|TEXTAREA/.test(document.activeElement.type || document.activeElement.tagName))) return;
-    if (sideTab === "code") { sideBody.replaceChildren(tabs(), codePanel()); return; }
     const one = objsOfSel(), first = one[0], tp = first?.type === "text";
     let v = first && first.type !== "group" ? first : first?.children?.[0] || style;
     if (first?.type === "raw") { const n = art.querySelector(`[data-id="${first.id}"] :is(path,rect,circle,ellipse,polygon,text)`); if (n) { const c = getComputedStyle(n); v = { fill: c.fill, stroke: c.stroke, sw: parseFloat(c.strokeWidth) || 1 }; } }
@@ -350,7 +350,7 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
       sec("정돈·변형", grid(arr("front", "맨 앞", "맨 앞으로 (⇧⌘])"), arr("forward", "앞으로", "앞으로 (⌘])"), arr("backward", "뒤로", "뒤로 (⌘[)"), arr("back", "맨 뒤", "맨 뒤로 (⇧⌘[)"), btn("좌우 뒤집기", () => { M.flip(doc, ids, "h"); commit(); }), btn("상하 뒤집기", () => { M.flip(doc, ids, "v"); commit(); }), btn("↻ 90°", () => { M.rotateSel(doc, ids, 90); commit(); }), btn("↺ 90°", () => { M.rotateSel(doc, ids, -90); commit(); }))),
       sec("아트보드", row("너비", num(doc.w, 1, 20000, 1, (n) => { doc.w = n; commit(); fit(); })), row("높이", num(doc.h, 1, 20000, 1, (n) => { doc.h = n; commit(); fit(); })), row("배경", color(() => doc.bg, (c, l) => { doc.bg = c; l ? render() : commit(); }))),
       layersSection());
-    void many; sideBody.replaceChildren(tabs(), ...bits.filter(Boolean));
+    void many; sideBody.replaceChildren(...bits.filter(Boolean));
   }
   const NAMES = { raw: "SVG 개체", rect: "사각형", ellipse: "타원", path: "패스", text: "문자", image: "이미지", group: "그룹" };
   function layersSection() {
@@ -392,13 +392,24 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
     } catch (err) { info.textContent = `열기 실패: ${err.message}`; }
   }
 
+  // ── 코드 창 ──
+  const setDoc = (d) => { doc = d; sel = sel.filter((id) => M.findObj(doc, id)); if (!doc.layers.some((l) => l.id === active)) active = doc.layers.at(-1).id; anchor = null; commit(); };
+  const pane = mountCodePane({ doc: () => doc, sel: () => sel, setDoc, undo: () => restore(hist.undo()), redo: () => restore(hist.redo()), save: () => saveSvg(), select: (id) => { const f = M.findObj(doc, id); if (!f || f.layer.locked || !f.layer.visible) return; sel = [id]; active = f.layer.id; anchor = null; render(); } });
+  dock.append(pane.root);
+  const pref = (k, v) => { try { if (v === undefined) return localStorage.getItem(`macpaint.${k}`); localStorage.setItem(`macpaint.${k}`, v); } catch { return null; } };
+  function showCode(on, keep = true) { if (!on) pane.flush(); dock.hidden = grip.hidden = pane.root.hidden = !on; codeB.classList.toggle("on", on); if (keep) pref("code", on ? "1" : "0"); if (on) pane.sync(); if (stage.clientWidth) fit(); }
+  const setDock = (w) => { dock.style.width = `${Math.max(280, Math.min(900, w))}px`; }; setDock(Number(pref("codeW")) || 400);
+  grip.onpointerdown = (e) => { e.preventDefault(); grip.setPointerCapture(e.pointerId); const x0 = e.clientX, w0 = dock.offsetWidth; grip.onpointermove = (m) => setDock(Math.min(w0 + x0 - m.clientX, mid.clientWidth - 240)); grip.onpointerup = grip.onpointercancel = () => { grip.onpointermove = null; pref("codeW", dock.offsetWidth); fit(); }; };
+
   // ── 단축키 ──
   const onKey = (e) => {
     if (!root.offsetParent || e.target.matches?.("input,textarea,select")) return;
     const k = e.key.toLowerCase(), c = e.ctrlKey || e.metaKey;
     if (k === "enter" && sel.length === 1) { const o = M.findObj(doc, sel[0])?.obj; if (o?.type === "text") { e.preventDefault(); editText(o); return; } }
     if (k === " ") { space = true; stage.classList.add("pan"); e.preventDefault(); return; }
-    if (c && k === "z") restore(e.shiftKey ? hist.redo() : hist.undo());
+    if (k === "escape" && drag?.kind === "board") { drag = null; render(); } else if (c && k === "e") showCode(dock.hidden);
+    else if (c && k === "f") { if (dock.hidden) showCode(true); pane.find(); }
+    else if (c && k === "z") restore(e.shiftKey ? hist.redo() : hist.undo());
     else if (c && k === "y") restore(hist.redo());
     else if (c && k === "d") duplicate(); else if (c && k === "g") { if (e.shiftKey) doUngroup(); else { const g = M.group(doc, sel); if (g) { sel = [g.id]; commit(); } } }
     else if (c && k === "a") { sel = M.allObjs(doc).map((o) => o.id); render(); } else if (c && k === "s") saveSvg();
@@ -426,6 +437,6 @@ export function mountSvgEditor(root, { onToPng, onName, getName, onRecord, onNew
 
   // 투명 배경 격자 무늬
   vp.insertAdjacentHTML("afterbegin", '<defs><pattern id="chk" width="16" height="16" patternUnits="userSpaceOnUse"><rect width="16" height="16" fill="#fff"/><rect width="8" height="8" fill="#e4e4e8"/><rect x="8" y="8" width="8" height="8" fill="#e4e4e8"/></pattern></defs>');
-  setTool("select"); render();
+  showCode(pref("code") !== "0", false); setTool("select"); render();
   return { newDocument, isDirty: () => hist.canUndo, destroy() { removeEventListener("copy", onCopy); removeEventListener("cut", onCut); removeEventListener("paste", onPaste); removeEventListener("keydown", onKey); removeEventListener("keyup", onKeyUp); }, fit, openFile, getDoc: () => doc, setDoc: (d) => { doc = d; hist = new M.History(doc); sel = []; render(); fit(); }, svgText };
 }

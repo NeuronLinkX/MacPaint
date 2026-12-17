@@ -2,6 +2,7 @@
 // 편집기는 raw 개체를 행렬(m)로 옮기고 키우고 돌리며, 코드 탭에서 마크업 자체를 고칠 수 있다. 브라우저 전용.
 import { newDoc, newLayer, uid, mul, IDENT } from "./model.js";
 import { parseTransform } from "./parse.js";
+import { nativeOf } from "./code.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const NONRENDER = new Set(["defs", "style", "title", "desc", "metadata", "linearGradient", "radialGradient", "pattern", "marker", "clipPath", "mask", "symbol", "filter"]);
@@ -62,15 +63,22 @@ export function importRaw(text, measureFor = makeMeasure) {
   const doc = newDoc(Math.round(hasVb ? vb[2] : num(root.getAttribute("width"), 800)), Math.round(hasVb ? vb[3] : num(root.getAttribute("height"), 600)));
   doc.bg = "none"; doc.defs = ""; doc.css = ""; doc.rootAttrs = {}; doc.layers = [];
   for (const a of root.attributes) if (!SKIP_ROOT.has(a.name) && !/^xmlns/.test(a.name)) doc.rootAttrs[a.name] = a.value;
+  // macPaint가 쓴 레이어(<g data-layer> 또는 저장 파일의 <g data-name>)는 레이어로, 단순한 도형은 고유 개체로 되살린다.
+  const ownLayer = (g) => g.localName === "g" && (g.hasAttribute("data-layer") || g.hasAttribute("data-name")) && [...g.attributes].every((a) => /^(data-layer|data-name|data-locked|xmlns.*)$/.test(a.name) || (a.name === "display" && a.value === "none")), own = [];
   const base = hasVb ? [1, 0, 0, 1, -vb[0], -vb[1]] : IDENT, measure = measureFor(doc), layer = newLayer("레이어 1"), objs = [];
   for (const c of root.children) {
     if (c.localName === "style") { doc.css += c.textContent + "\n"; continue; }
     if (NONRENDER.has(c.localName)) { if (c.localName !== "title" && c.localName !== "desc") doc.defs += ser(c); continue; }
+    if (c.localName === "rect" && c.getAttribute("data-bg")) { doc.bg = c.getAttribute("fill") || "#ffffff"; continue; }
+    if (ownLayer(c)) {
+      const l = newLayer(c.getAttribute("data-layer") || c.getAttribute("data-name") || `레이어 ${own.length + 1}`); l.visible = !c.hasAttribute("display"); l.locked = c.hasAttribute("data-locked");
+      l.objs = [...c.children].map((e) => objOf(e, doc, base, measure)); own.push(l); continue;
+    }
     // defs 안의 style도 CSS로 모은다(선택자 범위를 맞추기 위해)
     if (c.localName === "g" && shouldSplit(c)) splitGroup(c, base, measure, objs); else objs.push(mk(ser(c), c.getAttribute("id") || "", base, measure));
   }
   doc.defs = doc.defs.replace(/<style[^>]*>([\s\S]*?)<\/style>/g, (m, css) => { doc.css += css + "\n"; return ""; });
-  layer.objs = objs; doc.layers.push(layer); return doc;
+  layer.objs = objs; if (objs.length || !own.length) doc.layers.push(layer); doc.layers.push(...own); return doc;
 }
 
 // raw 그룹 하나를 풀어 자식 개체들로(코드·GUI "그룹 해제"용)
@@ -99,16 +107,18 @@ export function restyleRaw(o, patch) {
   }
   return { ...o, markup: [...frag.childNodes].map((n) => ser(n)).join(""), opacity: patch.opacity ?? o.opacity };
 }
-// 코드로 입력한 마크업 한 덩어리 → raw 개체(여러 개면 그룹으로 감싼다)
-export function rawFromMarkup(markup, doc, m = IDENT) {
-  const frag = new DOMParser().parseFromString(`<svg xmlns="${NS}">${markup}</svg>`, "image/svg+xml");
-  if (frag.querySelector("parsererror")) throw new Error("마크업에 오류가 있습니다");
-  sanitize(frag.documentElement); const kids = [...frag.documentElement.children]; if (!kids.length) throw new Error("개체가 없습니다");
-  const text = kids.length === 1 ? ser(kids[0]) : `<g>${kids.map(ser).join("")}</g>`; return mk(text, "", m, makeMeasure(doc));
-}
-
+// 요소 하나 → 개체. 단순한 도형은 고유 개체(앵커·반경 편집 가능), 나머지는 원본 보존(raw).
+const isPlain = (doc) => !doc.css?.trim() && !Object.keys(doc.rootAttrs || {}).some((k) => /^(fill|stroke|opacity|style|class|font|color)/.test(k));
+const objOf = (e, doc, m, measure) => (m === IDENT || m.every((v, i) => v === IDENT[i]) ? nativeOf(e, isPlain(doc)) : null) || mk(ser(e), e.getAttribute("id") || "", m, measure);
+const parseRoot = (markup) => {
+  const x = new DOMParser().parseFromString(`<svg xmlns="${NS}" xmlns:xlink="http://www.w3.org/1999/xlink">${markup}</svg>`, "image/svg+xml");
+  if (x.querySelector("parsererror")) throw new Error("마크업에 오류가 있습니다"); sanitize(x.documentElement); return x.documentElement;
+};
+/** 마크업 속 최상위 요소마다 개체 하나씩 */
+export function objsFromMarkup(markup, doc) { const measure = makeMeasure(doc); return [...parseRoot(markup).children].map((e) => objOf(e, doc, IDENT, measure)); }
+export const attrsOf = (tag) => { const t = tag.replace(/\/?>$/, "/>"), e = parseRoot(t).firstElementChild; return Object.fromEntries([...e.attributes].map((a) => [a.name, a.value])); };
 // 원본 마크업 안의 idx번째 <text> 내용(줄 단위)을 읽고 바꾼다. 줄바꿈은 tspan으로 표현한다.
-const parseFrag = (markup) => new DOMParser().parseFromString(`<svg xmlns="${NS}">${markup}</svg>`, "image/svg+xml").documentElement;
+const parseFrag = (markup) => new DOMParser().parseFromString(`<svg xmlns="${NS}" xmlns:xlink="http://www.w3.org/1999/xlink">${markup}</svg>`, "image/svg+xml").documentElement;
 export function rawTextLines(o, idx) {
   const t = parseFrag(o.markup).querySelectorAll("text")[idx]; if (!t) return null;
   const sp = [...t.children].filter((c) => c.localName === "tspan");

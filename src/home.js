@@ -12,7 +12,7 @@ export function mountHome(host, actions) {
   const root = el("div", { className: "home", hidden: true, role: "dialog", "aria-label": "시작" });
   const list = el("div", { className: "home-list" }), head = el("div", { className: "home-h2" });
   const card = (kind, title, sub, fn) => el("button", { type: "button", className: "home-card", innerHTML: `${ICON[kind]}<b>${title}</b><span>${sub}</span>`, onclick: async () => { await fn(); } });
-  const close = () => { root.hidden = true; };
+  const close = () => { if (root.hidden) return; root.hidden = true; actions.onClose?.(); };
   root.append(el("div", { className: "home-box" },
     el("div", { className: "home-title" }, el("img", { src: "assets/logo.svg", width: 44, height: 44, alt: "" }), el("div", {}, el("h1", { textContent: "macPaint" }), el("p", { textContent: "새로 만들거나 최근 작업을 이어서 하세요" }))),
     el("div", { className: "home-cards" },
