@@ -35,8 +35,9 @@
 .svgx-vp .sg { fill: #fff; stroke: var(--accent); } .svgx-vp .sg[data-seg$="|h"] { cursor: ns-resize; } .svgx-vp .sg[data-seg$="|v"] { cursor: ew-resize; }
 
 /* 코드 창 */
-.svgx-split { width: 5px; flex: none; cursor: col-resize; background: var(--panel); border-left: 1px solid var(--line); touch-action: none; } .svgx-split:hover { background: var(--control-hover); }
-.svgx-dock { flex: none; display: flex; flex-direction: column; min-height: 0; background: var(--panel); } .svgx-dock[hidden], .svgx-split[hidden] { display: none; }
+.svgx-split { position: relative; width: 10px; flex: none; cursor: col-resize; background: var(--panel); border-inline: 1px solid var(--line); box-sizing: border-box; touch-action: none; }
+.svgx-split::after { content: ""; position: absolute; left: 50%; top: 50%; width: 3px; height: 40px; border-radius: 2px; transform: translate(-50%, -50%); background: var(--muted); opacity: .7; } .svgx-split:hover, .svgx-split.on { background: var(--accent); } .svgx-split:hover::after, .svgx-split.on::after { background: #fff; opacity: 1; }
+.svgx-dock { flex: none; max-width: calc(100% - 250px); display: flex; flex-direction: column; min-height: 0; background: var(--panel); } .svgx-dock[hidden], .svgx-split[hidden] { display: none; }
 .cp { flex: 1; min-height: 120px; display: flex; flex-direction: column; } .cp-head { display: flex; justify-content: space-between; padding: 6px 10px; font-size: 11.5px; } .cp-state { color: var(--muted); }
 .cp-edit { position: relative; flex: 1; min-height: 0; display: flex; overflow: hidden; background: var(--bg); border-block: 1px solid var(--line); }
 .cp-gutter { flex: none; width: 38px; overflow: hidden; border-right: 1px solid var(--line); } .cp-nums { margin: 0; padding: 8px 6px 8px 0; text-align: right; color: var(--muted); opacity: .7; user-select: none; }
